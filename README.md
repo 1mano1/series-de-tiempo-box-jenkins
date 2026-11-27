@@ -2,8 +2,6 @@
 
 Trabajo de investigación sobre series de tiempo, con un caso práctico en Python sobre las **ventas mensuales de las tiendas de cerveza, vino y licor en EE. UU.** (U.S. Census Bureau vía FRED, serie `MRTSSM4453USN`, 1992-2026).
 
-📄 **Documento final:** [`Trabajo_de_investigacion_Series_de_tiempo.pdf`](Trabajo_de_investigacion_Series_de_tiempo.pdf)
-
 ## Contenido del documento
 
 - Definición de serie de tiempo y estacionariedad
@@ -39,7 +37,7 @@ npm install                                     # puppeteer-core (usa el Chrome 
 python construir_notebook.py      # análisis + figuras del caso
 python figuras_teoria.py          # figuras teóricas
 python generar_capturas_html.py && node herramientas/capturar.js .
-python construir_pdf.py           # PDF final
+python construir_pdf.py           # PDF final (se genera localmente, no se sube al repo)
 ```
 
 Los datos de la portada (alumno, docente, institución) se editan al inicio de `construir_pdf.py`.
