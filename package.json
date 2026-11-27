@@ -1,0 +1,6 @@
+{
+  "name": "series-de-tiempo-pdf",
+  "private": true,
+  "description": "Herramienta para convertir el documento HTML a PDF con Chrome",
+  "dependencies": { "puppeteer-core": "^23.0.0" }
+}

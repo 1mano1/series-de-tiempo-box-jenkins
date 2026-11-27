@@ -1,0 +1,619 @@
+<!-- ======================= ÍNDICE ======================= -->
+<section class="indice">
+  <h1 class="sin-num">Índice</h1>
+  {{TOC}}
+</section>
+
+<!-- ======================= INTRODUCCIÓN ======================= -->
+<section class="nueva-pagina">
+<h1 id="intro">Introducción</h1>
+
+<p>Casi cualquier dato que se registra de forma periódica termina convirtiéndose en una serie de tiempo: el precio de cierre de una acción, la temperatura de cada hora en una estación meteorológica, el número de pacientes que llegan a urgencias por semana o las ventas mensuales de una tienda. Lo que distingue a este tipo de información no es tanto su contenido como su orden. En una muestra de corte transversal da igual si la persona número 15 aparece antes o después que la número 16; en una serie de tiempo, en cambio, el orden es parte de la información, porque lo que pasó ayer suele decir algo sobre lo que pasará hoy.</p>
+
+<p>Esa dependencia entre observaciones es justamente lo que vuelve interesante, y a la vez delicado, el análisis de series de tiempo. Interesante, porque permite construir pronósticos aprovechando la memoria del propio proceso. Delicado, porque muchas de las herramientas de la estadística clásica suponen observaciones independientes, y aplicarlas sin cuidado a datos temporales conduce a conclusiones equivocadas: regresiones espurias, intervalos de confianza demasiado optimistas o modelos que parecen excelentes en el papel y fallan en cuanto se usan para predecir.</p>
+
+<p>El propósito de este trabajo es revisar, con cierto detalle, los conceptos que considero indispensables para analizar y pronosticar series de tiempo, y después aplicarlos a un caso con datos reales. En la primera parte del desarrollo se define formalmente qué es una serie de tiempo y cuáles son sus componentes; se explica la diferencia entre pronósticos dentro y fuera de la muestra, y entre pronósticos estáticos y dinámicos; se describe la metodología de Box-Jenkins para construir modelos ARIMA; se presentan los criterios más usados para evaluar modelos; se dedica un apartado completo a la autocorrelación, que es el concepto que une todo lo anterior, y se repasan algunas aplicaciones en distintas áreas.</p>
+
+<p>La segunda parte del desarrollo es un caso práctico en Python. Elegí trabajar con las ventas mensuales de las tiendas de cerveza, vino y licor en Estados Unidos, publicadas por la Oficina del Censo de ese país y distribuidas a través de la base FRED del Banco de la Reserva Federal de San Luis. La serie abarca de enero de 1992 a septiembre de 2026 y reúne varias características que la hacen buena para aprender: una tendencia de largo plazo muy clara, una estacionalidad marcada (diciembre es, por mucho, el mes más fuerte), un choque abrupto durante la pandemia de 2020 y, como se verá, un cambio de comportamiento en los años más recientes que pone a prueba a cualquier modelo. Con estos datos recorro las cuatro etapas de Box-Jenkins, comparo pronósticos estáticos y dinámicos, evalúo el modelo fuera de la muestra contra alternativas sencillas y termino con un pronóstico para los siguientes quince meses. Todo el código, junto con las capturas de su ejecución, se incluye en el documento.</p>
+
+<p>Al final se presentan las conclusiones, en las que intento resumir no solo los resultados numéricos del caso, sino también lo que aprendí sobre las ventajas y los límites de estos modelos cuando se aplican a datos reales.</p>
+</section>
+
+<!-- ======================= DESARROLLO ======================= -->
+<section class="nueva-pagina">
+<div class="portadilla">
+  <span class="kicker">Parte I</span>
+  <h1 id="desarrollo">Desarrollo</h1>
+</div>
+
+<h2 id="s1">1. Definición básica de serie de tiempo</h2>
+
+<p>Una <strong>serie de tiempo</strong> es un conjunto de observaciones de una variable registradas en momentos sucesivos y, por lo general, igualmente espaciados. Se escribe como</p>
+
+$$\{y_t\}_{t=1}^{T} = \{y_1, y_2, \dots, y_T\},$$
+
+<p>donde el subíndice \(t\) indica el periodo (día, semana, mes, trimestre, año) y \(T\) es el número total de observaciones. La frecuencia de registro forma parte de la definición: no es lo mismo una serie mensual que una trimestral, aunque midan el mismo fenómeno, porque cambian los patrones que se pueden observar y la forma en que se modelan.</p>
+
+<p>Desde el punto de vista estadístico, la serie observada se interpreta como <em>una realización</em> de un <strong>proceso estocástico</strong>, es decir, de una colección de variables aleatorias \(\{Y_t\}\) ordenadas en el tiempo. Esta distinción parece abstracta, pero tiene una consecuencia práctica importante: de cada variable aleatoria \(Y_t\) solo vemos un valor. No podemos repetir el mes de marzo de 2020 para ver qué otras ventas pudieron haber ocurrido. Para poder estimar algo a partir de una sola trayectoria es necesario suponer que el proceso tiene cierta regularidad a lo largo del tiempo, y esa regularidad es la estacionariedad.</p>
+
+<h3>1.1 Estacionariedad</h3>
+
+<p>Un proceso es <strong>estrictamente estacionario</strong> si la distribución conjunta de cualquier conjunto de observaciones no cambia al desplazarlo en el tiempo. En la práctica se trabaja con una versión más débil, la <strong>estacionariedad en covarianza</strong> (o débil), que solo exige tres condiciones:</p>
+
+$$E(Y_t) = \mu, \qquad \operatorname{Var}(Y_t) = \sigma^2 < \infty, \qquad \operatorname{Cov}(Y_t, Y_{t-k}) = \gamma_k \;\; \text{para todo } t.$$
+
+<p>Dicho de otro modo, la media y la varianza son constantes, y la covarianza entre dos observaciones depende únicamente de la distancia \(k\) que las separa (el <em>rezago</em>), no del momento en que se miden. Una serie con tendencia viola la primera condición; una serie cuya volatilidad crece con el tiempo viola la segunda.</p>
+
+<p>Tres procesos sirven como referencia para todo lo que sigue. El <strong>ruido blanco</strong>, \(\varepsilon_t\), es una sucesión de variables con media cero, varianza constante y sin correlación entre sí; es el bloque básico con el que se construyen los demás modelos y, a la vez, lo que esperamos que queden como residuos de un buen modelo. El <strong>proceso autorregresivo de orden uno</strong>, \(y_t = \phi\, y_{t-1} + \varepsilon_t\) con \(|\phi|<1\), es estacionario pero tiene memoria: cada valor arrastra una fracción del anterior. Finalmente, el <strong>paseo aleatorio</strong>, \(y_t = y_{t-1} + \varepsilon_t\), es el caso límite con \(\phi = 1\); su varianza crece con el tiempo y, por tanto, no es estacionario. La Figura 1 muestra simulaciones de estos procesos y de una serie con tendencia y estacionalidad.</p>
+
+<figure>
+  <img src="../figuras/t01_procesos.png" alt="Procesos simulados">
+  <figcaption><b>Figura 1.</b> Simulaciones de procesos estacionarios y no estacionarios (200 observaciones cada uno). Elaboración propia.</figcaption>
+</figure>
+
+<p>La diferencia visual es clara. El ruido blanco y el AR(1) oscilan alrededor de un nivel fijo y vuelven a él después de alejarse; el paseo aleatorio deambula sin un nivel al cual regresar, y la serie con tendencia se aleja sistemáticamente de su valor inicial. Buena parte del trabajo con series económicas consiste en transformar las series del segundo tipo en series del primer tipo, ya sea tomando logaritmos para estabilizar la varianza o aplicando diferencias para eliminar la tendencia. Si \(y_t\) es un paseo aleatorio, su primera diferencia \(\Delta y_t = y_t - y_{t-1} = \varepsilon_t\) es ruido blanco. Cuando una serie necesita \(d\) diferencias para volverse estacionaria se dice que es <strong>integrada de orden \(d\)</strong>, y se denota \(I(d)\).</p>
+
+<p>Para decidir si una serie es estacionaria no basta con mirarla; se usan pruebas formales. La más conocida es la de <strong>Dickey-Fuller aumentada (ADF)</strong>, cuya hipótesis nula es que la serie tiene una raíz unitaria (no es estacionaria). Como complemento se usa la prueba <strong>KPSS</strong>, que invierte las hipótesis: su nula es que la serie <em>sí</em> es estacionaria. Cuando ambas pruebas apuntan en la misma dirección la conclusión es bastante sólida; cuando se contradicen, conviene revisar con más cuidado la gráfica y el tamaño de la muestra.</p>
+
+<h3>1.2 Notación con el operador de rezago</h3>
+
+<p>Gran parte de la literatura usa el <strong>operador de rezago</strong> \(B\) (también escrito \(L\)), definido por \(B\,y_t = y_{t-1}\) y, en general, \(B^k y_t = y_{t-k}\). Con él, la primera diferencia se escribe \((1-B)\,y_t\) y la diferencia estacional de una serie mensual, \((1-B^{12})\,y_t = y_t - y_{t-12}\). Esta notación permite escribir modelos complicados de forma compacta y será la que se use en la sección de Box-Jenkins.</p>
+
+<h2 id="s2">2. Componentes de una serie de tiempo</h2>
+
+<p>Una forma clásica de pensar una serie de tiempo es como la combinación de varios movimientos que ocurren al mismo tiempo pero a escalas distintas. Separarlos ayuda a entender qué está impulsando a la variable y, en muchos casos, a modelar cada parte con la herramienta adecuada. Tradicionalmente se reconocen cuatro componentes.</p>
+
+<p>La <strong>tendencia</strong> (\(T_t\)) es el movimiento de largo plazo, la dirección general que sigue la serie cuando se ignoran las fluctuaciones de corto plazo. Puede ser creciente, decreciente, lineal o curva, y suele estar asociada a factores estructurales como el crecimiento de la población, la inflación o cambios tecnológicos.</p>
+
+<p>La <strong>estacionalidad</strong> (\(S_t\)) son patrones que se repiten con un periodo fijo y conocido: doce meses en datos mensuales, cuatro trimestres en datos trimestrales o siete días en datos diarios. Se origina en el calendario, el clima, las festividades o las costumbres institucionales (el pago de aguinaldos, el regreso a clases, las vacaciones de verano). Lo característico es que su periodo no cambia.</p>
+
+<p>El <strong>ciclo</strong> (\(C_t\)) también es un movimiento oscilatorio, pero de duración variable y generalmente mayor a un año. El ejemplo típico es el ciclo económico, con fases de expansión y recesión que pueden durar entre dos y diez años. Por su irregularidad, en la práctica suele estimarse junto con la tendencia, en un componente que se llama tendencia-ciclo.</p>
+
+<p>Por último, el componente <strong>irregular</strong> (\(I_t\)) recoge lo que queda: variaciones impredecibles, choques puntuales, errores de medición. Idealmente se comporta como ruido blanco.</p>
+
+<p>Estos componentes pueden combinarse de dos maneras principales. En el <strong>modelo aditivo</strong>, \(Y_t = T_t + C_t + S_t + I_t\), la amplitud de la estacionalidad es constante sin importar el nivel de la serie. En el <strong>modelo multiplicativo</strong>, \(Y_t = T_t \times C_t \times S_t \times I_t\), la estacionalidad es proporcional al nivel: si las ventas se duplican, la diferencia entre diciembre y enero también se duplica. Como se aprecia en la Figura 2, la diferencia se nota en el ensanchamiento de las oscilaciones conforme crece la serie. Una observación útil es que al tomar logaritmos un modelo multiplicativo se vuelve aditivo, porque \(\log(T \times S \times I) = \log T + \log S + \log I\). Por eso es tan común trabajar con el logaritmo de series económicas.</p>
+
+<figure>
+  <img src="../figuras/t02_componentes.png" alt="Componentes de una serie">
+  <figcaption><b>Figura 2.</b> Componentes de una serie simulada y su combinación aditiva y multiplicativa. Elaboración propia.</figcaption>
+</figure>
+
+<table>
+  <caption><b>Tabla 1.</b> Resumen de los componentes de una serie de tiempo</caption>
+  <thead><tr><th>Componente</th><th>Horizonte</th><th>Periodicidad</th><th>Ejemplo</th></tr></thead>
+  <tbody>
+    <tr><td>Tendencia</td><td>Largo plazo</td><td>No periódica</td><td>Crecimiento sostenido del PIB per cápita</td></tr>
+    <tr><td>Ciclo</td><td>Mediano plazo (2 a 10 años)</td><td>Irregular</td><td>Expansiones y recesiones económicas</td></tr>
+    <tr><td>Estacionalidad</td><td>Dentro del año</td><td>Fija y conocida</td><td>Ventas altas en diciembre, bajas en enero</td></tr>
+    <tr><td>Irregular</td><td>Inmediato</td><td>Ninguna</td><td>Una huelga, un huracán, un error de captura</td></tr>
+  </tbody>
+</table>
+
+<p>Para separar los componentes existen varios métodos. El más sencillo es la <strong>descomposición clásica</strong> por medias móviles, que estima la tendencia con un promedio móvil centrado de doce meses y luego obtiene la estacionalidad promediando las desviaciones de cada mes. Tiene la desventaja de suponer que el patrón estacional es idéntico todos los años y de perder observaciones en los extremos. Métodos más modernos, como <strong>X-13ARIMA-SEATS</strong> (usado por las oficinas de estadística oficiales para desestacionalizar) o <strong>STL</strong> (<em>Seasonal and Trend decomposition using Loess</em>, propuesto por Cleveland y colaboradores en 1990), permiten que la estacionalidad cambie lentamente y son robustos frente a valores atípicos. En el caso práctico se usará STL.</p>
+
+<p>Una vez estimados los componentes se pueden calcular indicadores de su importancia relativa. Hyndman y Athanasopoulos (2021) proponen medir la <em>fuerza</em> de la tendencia y de la estacionalidad como</p>
+
+$$F_T = \max\!\left(0,\; 1 - \frac{\operatorname{Var}(R_t)}{\operatorname{Var}(T_t + R_t)}\right), \qquad F_S = \max\!\left(0,\; 1 - \frac{\operatorname{Var}(R_t)}{\operatorname{Var}(S_t + R_t)}\right),$$
+
+<p>donde \(R_t\) es el residuo de la descomposición. Ambos indicadores van de 0 a 1, y valores cercanos a uno indican un componente muy marcado.</p>
+
+<h2 id="s3">3. Pronósticos dentro y fuera de la muestra</h2>
+
+<p>Un modelo de series de tiempo se estima con un conjunto de datos históricos y se usa para generar valores ajustados o pronósticos. La pregunta clave es: <em>¿qué información conocía el modelo cuando produjo cada pronóstico?</em> De la respuesta depende que la evaluación sea honesta o engañosa.</p>
+
+<p>Un <strong>pronóstico dentro de la muestra</strong> (<em>in-sample</em>) se calcula para periodos que forman parte de los datos con los que se estimó el modelo. El caso más común son los valores ajustados \(\hat{y}_{t\mid t-1}\), que predicen cada observación usando la información disponible hasta el periodo anterior, pero con parámetros que se estimaron con toda la muestra. La diferencia \(e_t = y_t - \hat{y}_{t\mid t-1}\) son los residuos. Los pronósticos dentro de la muestra sirven para revisar si el modelo captura bien la dinámica de los datos, pero tienden a ser optimistas: el modelo ya “vio” esas observaciones al elegir sus parámetros. Un modelo con suficientes parámetros puede ajustarse casi perfectamente a los datos históricos y, aun así, predecir muy mal el futuro. A este fenómeno se le llama <strong>sobreajuste</strong>.</p>
+
+<p>Un <strong>pronóstico fuera de la muestra</strong> (<em>out-of-sample</em>) se genera para periodos que no se usaron en la estimación. La práctica estándar consiste en dividir la serie en dos tramos: un periodo de <strong>entrenamiento</strong>, con el que se identifica y estima el modelo, y un periodo de <strong>prueba</strong>, que se reserva y solo se usa al final para medir el error. A diferencia de lo que se hace con datos de corte transversal, la división no puede ser aleatoria: el conjunto de prueba debe estar siempre <em>después</em> del de entrenamiento, porque de lo contrario el modelo estaría usando información del futuro para predecir el pasado.</p>
+
+<figure>
+  <img src="../figuras/t03_validacion.png" alt="Esquemas de validación">
+  <figcaption><b>Figura 3.</b> Partición simple entre entrenamiento y prueba (arriba) y validación con origen móvil (abajo). En azul, los datos usados para estimar; en naranja, los periodos que se pronostican. Elaboración propia.</figcaption>
+</figure>
+
+<p>Una sola partición puede dar resultados que dependen mucho del periodo elegido como prueba: si coincide con una crisis, cualquier modelo se verá mal; si es un periodo tranquilo, cualquiera se verá bien. Para reducir esta dependencia se usa la <strong>validación con origen móvil</strong> (<em>rolling origin</em> o validación cruzada para series de tiempo), descrita por Tashman (2000). La idea, ilustrada en la parte inferior de la Figura 3, es repetir el ejercicio varias veces: se estima con los datos hasta cierto origen, se pronostican los siguientes \(h\) periodos, se mide el error, se recorre el origen hacia adelante y se repite. El error promedio de todas las repeticiones es una medida mucho más confiable del desempeño esperado.</p>
+
+<table>
+  <caption><b>Tabla 2.</b> Comparación entre pronósticos dentro y fuera de la muestra</caption>
+  <thead><tr><th>Aspecto</th><th>Dentro de la muestra</th><th>Fuera de la muestra</th></tr></thead>
+  <tbody>
+    <tr><td>Datos que se pronostican</td><td>Los mismos que se usaron para estimar</td><td>Datos reservados, posteriores al entrenamiento</td></tr>
+    <tr><td>Uso principal</td><td>Diagnóstico del ajuste, análisis de residuos</td><td>Medir la capacidad predictiva real</td></tr>
+    <tr><td>Sesgo típico</td><td>Optimista; premia el sobreajuste</td><td>Realista, aunque sensible al periodo elegido</td></tr>
+    <tr><td>Medidas asociadas</td><td>\(R^2\), AIC, BIC, error estándar de la regresión</td><td>MAE, RMSE, MAPE, MASE sobre el periodo de prueba</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s4">4. Pronósticos estáticos y dinámicos</h2>
+
+<p>La segunda distinción importante tiene que ver con qué valores de la variable se usan como insumo cuando el modelo necesita rezagos para pronosticar. La terminología proviene en buena medida de paquetes econométricos como EViews, pero la idea es general.</p>
+
+<p>En un <strong>pronóstico estático</strong> cada valor se calcula con los datos <em>reales</em> del periodo anterior. Es una secuencia de pronósticos a un paso: para predecir \(y_{t+1}\) se usa el \(y_t\) observado, para predecir \(y_{t+2}\) se usa el \(y_{t+1}\) observado, y así sucesivamente. En un AR(1), por ejemplo,</p>
+
+$$\hat{y}_{t+1} = \hat{\phi}\, y_t, \qquad \hat{y}_{t+2} = \hat{\phi}\, y_{t+1}, \qquad \hat{y}_{t+3} = \hat{\phi}\, y_{t+2}, \;\dots$$
+
+<p>En un <strong>pronóstico dinámico</strong>, en cambio, solo se usan datos reales hasta el origen del pronóstico; a partir de ahí, cada valor se calcula con los <em>pronósticos</em> previos del propio modelo:</p>
+
+$$\hat{y}_{t+1} = \hat{\phi}\, y_t, \qquad \hat{y}_{t+2} = \hat{\phi}\, \hat{y}_{t+1} = \hat{\phi}^2 y_t, \qquad \hat{y}_{t+3} = \hat{\phi}^3 y_t, \;\dots$$
+
+<p>La consecuencia es que los errores se acumulan. En el pronóstico dinámico, un error en el primer paso contamina el segundo, el segundo al tercero, y la incertidumbre crece conforme aumenta el horizonte. Esto se refleja en los intervalos de pronóstico, que se ensanchan a medida que nos alejamos del origen. En el pronóstico estático, en cambio, el modelo se “corrige” cada periodo con el dato real, así que el error no se acumula.</p>
+
+<p>¿Cuál conviene usar? Depende de la pregunta. Si el objetivo es planear con varios meses de anticipación (un presupuesto anual, un plan de producción), lo que importa es el pronóstico dinámico, porque en el momento de planear no se conocen los datos intermedios. El pronóstico estático, en cambio, responde a la pregunta de qué tan bien funciona el modelo cuando se actualiza con información nueva cada periodo; es útil para evaluar la calidad de la especificación y corresponde a situaciones en las que el pronóstico se renueva continuamente, como el inventario semanal o el despacho eléctrico del día siguiente. Una diferencia muy grande entre los dos suele indicar que el modelo capta bien la dinámica de corto plazo pero no la de mediano plazo, por ejemplo porque la tendencia cambió.</p>
+
+<table>
+  <caption><b>Tabla 3.</b> Diferencias entre pronósticos estáticos y dinámicos</caption>
+  <thead><tr><th>Característica</th><th>Estático</th><th>Dinámico</th></tr></thead>
+  <tbody>
+    <tr><td>Valores rezagados usados</td><td>Observados</td><td>Pronosticados (después del origen)</td></tr>
+    <tr><td>Horizonte efectivo</td><td>Siempre un paso adelante</td><td>De 1 a \(h\) pasos adelante</td></tr>
+    <tr><td>Acumulación de error</td><td>No</td><td>Sí, crece con el horizonte</td></tr>
+    <tr><td>Requiere datos futuros</td><td>Sí, los valores reales intermedios</td><td>No</td></tr>
+    <tr><td>Situación que representa</td><td>Pronóstico que se actualiza cada periodo</td><td>Planeación de varios periodos hacia adelante</td></tr>
+  </tbody>
+</table>
+
+<p>Ambas distinciones se pueden combinar. Es posible hacer pronósticos estáticos o dinámicos tanto dentro como fuera de la muestra, y en el caso práctico se presentan las cuatro combinaciones.</p>
+
+<h2 id="s5">5. Metodología de Box-Jenkins</h2>
+
+<p>En 1970, George Box y Gwilym Jenkins publicaron <em>Time Series Analysis: Forecasting and Control</em>, un libro que ordenó y popularizó una manera sistemática de construir modelos para series de tiempo univariadas. Su aporte no fue tanto inventar los modelos autorregresivos y de medias móviles, que ya existían, sino proponer un procedimiento iterativo, con pasos claros, para elegir el modelo adecuado a partir de los propios datos. Ese procedimiento se conoce como metodología de Box-Jenkins y sigue siendo el punto de partida en muchos cursos y aplicaciones.</p>
+
+<h3>5.1 Los modelos: AR, MA, ARMA, ARIMA y SARIMA</h3>
+
+<p>Un <strong>modelo autorregresivo de orden \(p\)</strong>, AR(\(p\)), expresa el valor actual como una combinación lineal de sus \(p\) valores anteriores más un choque aleatorio:</p>
+
+$$y_t = c + \phi_1 y_{t-1} + \phi_2 y_{t-2} + \dots + \phi_p y_{t-p} + \varepsilon_t.$$
+
+<p>Un <strong>modelo de medias móviles de orden \(q\)</strong>, MA(\(q\)), expresa el valor actual en función de los choques actuales y pasados:</p>
+
+$$y_t = \mu + \varepsilon_t + \theta_1 \varepsilon_{t-1} + \dots + \theta_q \varepsilon_{t-q}.$$
+
+<p>El modelo <strong>ARMA(\(p,q\))</strong> combina ambas partes. Con el operador de rezago se escribe de forma compacta como \(\phi(B)\,y_t = \theta(B)\,\varepsilon_t\), donde \(\phi(B)=1-\phi_1B-\dots-\phi_pB^p\) y \(\theta(B)=1+\theta_1B+\dots+\theta_qB^q\). Para que el modelo sea estacionario, las raíces de \(\phi(B)\) deben estar fuera del círculo unitario; para que sea invertible (y por tanto identificable), lo mismo debe cumplirse para \(\theta(B)\).</p>
+
+<p>Como los modelos ARMA solo describen series estacionarias, Box y Jenkins propusieron aplicarlos sobre la serie diferenciada. Así surge el modelo <strong>ARIMA(\(p,d,q\))</strong>, donde la “I” significa integrado:</p>
+
+$$\phi(B)\,(1-B)^d\, y_t = c + \theta(B)\,\varepsilon_t.$$
+
+<p>Para series con estacionalidad de periodo \(s\) se agrega una parte estacional con su propia diferencia y sus propios polinomios en \(B^s\). El resultado es el modelo <strong>SARIMA</strong> \((p,d,q)(P,D,Q)_s\):</p>
+
+$$\phi(B)\,\Phi(B^s)\,(1-B)^d(1-B^s)^D\, y_t = \theta(B)\,\Theta(B^s)\,\varepsilon_t.$$
+
+<p>Un caso particular muy famoso es el SARIMA(0,1,1)(0,1,1)\(_{12}\), conocido como <strong>modelo de aerolínea</strong> (<em>airline model</em>) porque Box y Jenkins lo usaron para modelar el número mensual de pasajeros internacionales de aerolíneas. Con solo dos parámetros describe razonablemente bien muchas series mensuales con tendencia y estacionalidad, y aparecerá de nuevo en el caso práctico. Cuando además se incluyen variables explicativas externas (por ejemplo, variables de calendario o de intervención), el modelo se denomina <strong>SARIMAX</strong>.</p>
+
+<h3>5.2 Las cuatro etapas</h3>
+
+<p>La metodología se organiza en un ciclo de cuatro etapas, representado en la Figura 4. Lo importante es que no es un procedimiento lineal: si el diagnóstico encuentra problemas, se regresa a la identificación.</p>
+
+<figure class="figura-flujo">
+<div class="flujo">
+  <div class="paso"><span class="num">1</span><b>Identificación</b><small>Transformar, diferenciar y leer FAC/FACP para proponer órdenes \(p, d, q, P, D, Q\).</small></div>
+  <div class="flecha">→</div>
+  <div class="paso"><span class="num">2</span><b>Estimación</b><small>Estimar los parámetros por máxima verosimilitud; comparar AIC y BIC.</small></div>
+  <div class="flecha">→</div>
+  <div class="paso"><span class="num">3</span><b>Diagnóstico</b><small>¿Los residuos son ruido blanco? Ljung-Box, FAC residual, normalidad.</small></div>
+  <div class="flecha">→</div>
+  <div class="paso final"><span class="num">4</span><b>Pronóstico</b><small>Generar pronósticos e intervalos; evaluar fuera de la muestra.</small></div>
+  <div class="retorno">↺ Si el diagnóstico falla, se regresa a la identificación</div>
+</div>
+<figcaption><b>Figura 4.</b> Ciclo iterativo de la metodología de Box-Jenkins. Elaboración propia con base en Box et al. (2015).</figcaption>
+</figure>
+
+<p><strong>Etapa 1: Identificación.</strong> Primero se grafica la serie y se decide si hace falta una transformación para estabilizar la varianza (normalmente el logaritmo). Después se determina el número de diferencias regulares (\(d\)) y estacionales (\(D\)) necesarias para obtener una serie estacionaria, apoyándose en la gráfica y en las pruebas ADF y KPSS. Rara vez se necesitan más de una diferencia de cada tipo; diferenciar de más introduce autocorrelación artificial. Con la serie ya estacionaria se analizan la función de autocorrelación (FAC) y la función de autocorrelación parcial (FACP), cuyos patrones sugieren los órdenes \(p\) y \(q\). La Tabla 4 resume las reglas básicas, y la Figura 5 muestra las funciones teóricas de tres procesos sencillos.</p>
+
+<table>
+  <caption><b>Tabla 4.</b> Patrones teóricos de la FAC y la FACP para identificar modelos</caption>
+  <thead><tr><th>Modelo</th><th>FAC</th><th>FACP</th></tr></thead>
+  <tbody>
+    <tr><td>AR(\(p\))</td><td>Decae gradualmente (exponencial o sinusoidal)</td><td>Se corta después del rezago \(p\)</td></tr>
+    <tr><td>MA(\(q\))</td><td>Se corta después del rezago \(q\)</td><td>Decae gradualmente</td></tr>
+    <tr><td>ARMA(\(p,q\))</td><td>Decae gradualmente a partir del rezago \(q\)</td><td>Decae gradualmente a partir del rezago \(p\)</td></tr>
+    <tr><td>Parte estacional</td><td colspan="2">Las mismas reglas aplicadas en los rezagos \(s, 2s, 3s, \dots\) (12, 24, 36 en datos mensuales)</td></tr>
+  </tbody>
+</table>
+
+<figure>
+  <img src="../figuras/t04_fac_teoricas.png" alt="FAC y FACP teóricas">
+  <figcaption><b>Figura 5.</b> FAC y FACP teóricas de un AR(1), un MA(1) y un ARMA(1,1). Elaboración propia.</figcaption>
+</figure>
+
+<p>En la práctica, las funciones muestrales rara vez son tan limpias como las teóricas, y es habitual que varios modelos sean compatibles con las gráficas. Por eso la identificación suele complementarse con una búsqueda en una rejilla de modelos candidatos, comparando criterios de información.</p>
+
+<p><strong>Etapa 2: Estimación.</strong> Los parámetros se estiman normalmente por máxima verosimilitud, a menudo a través del filtro de Kalman, que es como lo hace la librería <code>statsmodels</code>. Se revisa que los coeficientes sean significativos y que el modelo cumpla las condiciones de estacionariedad e invertibilidad. Entre modelos rivales se prefiere el que tenga menor AIC o BIC, siguiendo el principio de parsimonia: a igualdad de ajuste, mejor el modelo con menos parámetros.</p>
+
+<p><strong>Etapa 3: Diagnóstico.</strong> Si el modelo está bien especificado, los residuos deben parecer ruido blanco: media cero, varianza constante y, sobre todo, sin autocorrelación. Se revisa la FAC de los residuos, se aplica la prueba de Ljung-Box y se examina su distribución con un histograma y una gráfica Q-Q. Si queda autocorrelación significativa, el modelo está dejando información sin aprovechar y hay que volver a la etapa de identificación.</p>
+
+<p><strong>Etapa 4: Pronóstico.</strong> Con el modelo validado se generan pronósticos puntuales e intervalos de confianza. Box y Jenkins no lo plantearon con este nombre, pero hoy se considera parte natural de esta etapa evaluar el desempeño fuera de la muestra y compararlo con métodos de referencia sencillos.</p>
+
+<h2 id="s6">6. Evaluación de modelos de series de tiempo</h2>
+
+<p>Evaluar un modelo de series de tiempo implica responder tres preguntas distintas: si está bien especificado, si es parsimonioso y si pronostica bien. Cada una se responde con herramientas diferentes.</p>
+
+<h3>6.1 Criterios de información</h3>
+
+<p>Los criterios de información equilibran la bondad de ajuste con la complejidad del modelo. Los tres más usados son</p>
+
+$$\text{AIC} = -2\ln L + 2k, \qquad \text{BIC} = -2\ln L + k\ln T, \qquad \text{HQIC} = -2\ln L + 2k\ln(\ln T),$$
+
+<p>donde \(L\) es la verosimilitud maximizada, \(k\) el número de parámetros y \(T\) el número de observaciones. En todos los casos se prefiere el valor más bajo. El criterio de Akaike (1974) penaliza menos la complejidad y tiende a elegir modelos un poco más grandes, mientras que el bayesiano de Schwarz (1978) es más estricto y tiende a modelos más sencillos. Hay una precaución que conviene recordar: los criterios solo son comparables entre modelos estimados sobre la misma variable y con el mismo número de diferencias. No tiene sentido comparar el AIC de un modelo en niveles con el de uno en logaritmos, ni el de un ARIMA con \(d=1\) con el de otro con \(d=0\).</p>
+
+<h3>6.2 Diagnóstico de residuos</h3>
+
+<p>El análisis de residuos verifica los supuestos del modelo. Además de la ausencia de autocorrelación (que se trata en la siguiente sección), se revisa la normalidad con la prueba de <strong>Jarque-Bera</strong>, que compara la asimetría y la curtosis de los residuos con las de una normal, y la homocedasticidad, gráficamente o con pruebas de efectos ARCH. La normalidad no es indispensable para que los pronósticos puntuales sean buenos, pero sí para que los intervalos de pronóstico tengan la cobertura que dicen tener.</p>
+
+<h3>6.3 Medidas de error de pronóstico</h3>
+
+<p>Para comparar la precisión de los pronósticos se usan medidas basadas en el error \(e_t = y_t - \hat{y}_t\) calculado sobre el periodo de prueba. La Tabla 5 resume las más comunes.</p>
+
+<table>
+  <caption><b>Tabla 5.</b> Medidas de precisión de pronósticos</caption>
+  <thead><tr><th>Medida</th><th>Fórmula</th><th>Ventajas y limitaciones</th></tr></thead>
+  <tbody>
+    <tr><td>MAE (error absoluto medio)</td><td>\(\frac{1}{h}\sum |e_t|\)</td><td>Fácil de interpretar, en las unidades de la variable.</td></tr>
+    <tr><td>RMSE (raíz del error cuadrático medio)</td><td>\(\sqrt{\frac{1}{h}\sum e_t^2}\)</td><td>Penaliza más los errores grandes; misma unidad que la serie.</td></tr>
+    <tr><td>MAPE (error porcentual absoluto medio)</td><td>\(\frac{100}{h}\sum \left|\frac{e_t}{y_t}\right|\)</td><td>Sin unidades, permite comparar series; se indefine si \(y_t=0\).</td></tr>
+    <tr><td>MASE (error absoluto medio escalado)</td><td>\(\frac{\text{MAE}}{\frac{1}{T-s}\sum_{t=s+1}^{T}|y_t-y_{t-s}|}\)</td><td>Compara contra el método ingenuo estacional; menor a 1 indica que el modelo lo supera.</td></tr>
+  </tbody>
+</table>
+
+<p>El MASE, propuesto por Hyndman y Koehler (2006), merece una mención especial porque obliga a responder una pregunta incómoda pero necesaria: ¿el modelo es mejor que no hacer nada sofisticado? El <strong>método ingenuo estacional</strong> simplemente pronostica que cada mes será igual al mismo mes del año anterior. Es sorprendentemente difícil de superar en muchas series, y un modelo que no le gane difícilmente justifica su complejidad. Por eso siempre conviene incluir métodos de referencia (<em>benchmarks</em>) en la evaluación.</p>
+
+<p>Cuando dos modelos tienen errores parecidos, se puede usar la prueba de <strong>Diebold y Mariano</strong> (1995) para determinar si la diferencia en su precisión es estadísticamente significativa o solo producto del azar. Y, como se discutió antes, la evaluación es más confiable cuando se repite con varios orígenes de pronóstico.</p>
+
+<h2 id="s7">7. Autocorrelación</h2>
+
+<p>La autocorrelación es la correlación de una serie consigo misma desplazada en el tiempo. Si las ventas de un mes alto tienden a ir seguidas de otro mes alto, la serie tiene autocorrelación positiva en el rezago 1; si diciembre se parece a otros diciembres, tiene autocorrelación en el rezago 12. Es, en cierto sentido, el concepto central de todo este trabajo: es lo que hace posible pronosticar una serie a partir de su pasado, lo que se usa para identificar modelos ARIMA y lo que se revisa en los residuos para validarlos.</p>
+
+<h3>7.1 Función de autocorrelación (FAC)</h3>
+
+<p>Para un proceso estacionario, la autocovarianza en el rezago \(k\) es \(\gamma_k = \operatorname{Cov}(y_t, y_{t-k})\) y la autocorrelación es \(\rho_k = \gamma_k / \gamma_0\). A partir de una muestra se estima con</p>
+
+$$r_k = \frac{\sum_{t=k+1}^{T}(y_t-\bar{y})(y_{t-k}-\bar{y})}{\sum_{t=1}^{T}(y_t-\bar{y})^2}, \qquad k = 1, 2, \dots$$
+
+<p>La gráfica de \(r_k\) contra \(k\) se llama <strong>correlograma</strong>. Si la serie fuera ruido blanco, las autocorrelaciones muestrales se distribuirían aproximadamente como una normal con media cero y varianza \(1/T\), de modo que alrededor del 95% de ellas deberían caer dentro de las bandas \(\pm 1.96/\sqrt{T}\). Las barras que sobresalen de esas bandas indican autocorrelación significativa.</p>
+
+<p>El correlograma también da pistas sobre la estacionariedad. En una serie con tendencia, la FAC decae muy lentamente, casi en línea recta, porque cualquier par de observaciones cercanas tiene valores parecidos. En una serie estacional aparecen picos en los rezagos múltiplos del periodo. Ambos patrones se verán con claridad en el caso práctico.</p>
+
+<h3>7.2 Función de autocorrelación parcial (FACP)</h3>
+
+<p>La autocorrelación en el rezago 2 mezcla dos efectos: la relación directa entre \(y_t\) y \(y_{t-2}\), y la relación indirecta que pasa por \(y_{t-1}\). La <strong>autocorrelación parcial</strong> \(\phi_{kk}\) aísla el efecto directo: es el coeficiente de \(y_{t-k}\) en una regresión de \(y_t\) sobre \(y_{t-1}, \dots, y_{t-k}\). Por eso en un AR(\(p\)) la FACP se anula después del rezago \(p\): una vez que se controla por los \(p\) rezagos relevantes, los más lejanos no aportan nada adicional.</p>
+
+<h3>7.3 Pruebas formales: Ljung-Box y Durbin-Watson</h3>
+
+<p>Revisar las barras del correlograma una por una tiene un problema: si se examinan 24 rezagos con un nivel de 5%, es esperable que uno o dos salgan significativos por azar. Las pruebas de tipo <em>portmanteau</em> evalúan muchos rezagos a la vez. La más usada es la de <strong>Ljung-Box</strong> (1978):</p>
+
+$$Q(m) = T(T+2)\sum_{k=1}^{m}\frac{r_k^2}{T-k},$$
+
+<p>cuya hipótesis nula es que las primeras \(m\) autocorrelaciones son todas cero. Bajo la nula, \(Q\) sigue una distribución \(\chi^2\) con \(m\) grados de libertad; si se aplica a los residuos de un ARMA, los grados de libertad se reducen en el número de parámetros estimados (\(m - p - q\)). Un valor \(p\) pequeño indica que queda autocorrelación sin modelar.</p>
+
+<p>En el contexto de regresión lineal con datos temporales también se usa el estadístico de <strong>Durbin-Watson</strong>, \(DW = \sum(e_t - e_{t-1})^2 / \sum e_t^2 \approx 2(1 - r_1)\), que toma valores cercanos a 2 cuando no hay autocorrelación de primer orden, cercanos a 0 con autocorrelación positiva y cercanos a 4 con autocorrelación negativa. Su limitación es que solo detecta dependencia en el primer rezago y no es válido si la regresión incluye la variable dependiente rezagada; en ese caso se prefiere la prueba de Breusch-Godfrey.</p>
+
+<h3>7.4 Por qué importa</h3>
+
+<p>Que los residuos de una regresión estén autocorrelacionados no sesga necesariamente los coeficientes, pero sí invalida los errores estándar habituales: típicamente los subestima, lo que produce estadísticos \(t\) inflados y la falsa impresión de que una variable es significativa. El caso extremo es la <strong>regresión espuria</strong> descrita por Granger y Newbold (1974): dos paseos aleatorios independientes, regresados uno sobre otro, producen con frecuencia un \(R^2\) alto y coeficientes “significativos” sin que exista relación alguna. En los modelos de series de tiempo, la autocorrelación residual significa además que el modelo está desaprovechando información que podría mejorar los pronósticos.</p>
+
+<h2 id="s8">8. Aplicaciones</h2>
+
+<p>El análisis de series de tiempo aparece en prácticamente cualquier campo donde se registren datos de forma periódica. Más que hacer una lista exhaustiva, la Tabla 6 reúne algunos ejemplos representativos, y después comento tres que me parecen especialmente ilustrativos.</p>
+
+<table>
+  <caption><b>Tabla 6.</b> Ejemplos de aplicaciones del análisis de series de tiempo</caption>
+  <thead><tr><th>Área</th><th>Serie típica</th><th>Objetivo del análisis</th><th>Modelos frecuentes</th></tr></thead>
+  <tbody>
+    <tr><td>Macroeconomía</td><td>Inflación, PIB, desempleo</td><td>Pronóstico, política monetaria</td><td>ARIMA, VAR, modelos de espacio de estados</td></tr>
+    <tr><td>Finanzas</td><td>Rendimientos, tipo de cambio</td><td>Medir y pronosticar volatilidad, riesgo</td><td>ARCH, GARCH</td></tr>
+    <tr><td>Energía</td><td>Demanda eléctrica horaria</td><td>Despacho y planeación de generación</td><td>SARIMAX, regresión con calendario, redes neuronales</td></tr>
+    <tr><td>Comercio minorista</td><td>Ventas por producto o tienda</td><td>Inventarios, abastecimiento, personal</td><td>Suavizamiento exponencial, ARIMA, modelos jerárquicos</td></tr>
+    <tr><td>Salud pública</td><td>Casos semanales de influenza o dengue</td><td>Alertas tempranas, capacidad hospitalaria</td><td>SARIMA, modelos de conteo</td></tr>
+    <tr><td>Clima y ambiente</td><td>Temperatura, CO₂, contaminantes</td><td>Detectar tendencias, alertas ambientales</td><td>Descomposición, modelos de tendencia</td></tr>
+    <tr><td>Industria e IoT</td><td>Lecturas de sensores</td><td>Mantenimiento predictivo, detección de anomalías</td><td>Modelos de estado, autoencoders</td></tr>
+  </tbody>
+</table>
+
+<p><strong>Política monetaria.</strong> Los bancos centrales, como el Banco de México, basan sus decisiones de tasa de interés en pronósticos de inflación a uno y dos años. Para ello combinan modelos univariados tipo ARIMA, que funcionan bien a corto plazo, con modelos multivariados que incorporan la relación entre inflación, tipo de cambio y actividad económica. La desestacionalización con X-13ARIMA-SEATS, que se basa en modelos de la familia Box-Jenkins, también es parte rutinaria de la producción de estadísticas oficiales en el INEGI y en otras oficinas de estadística.</p>
+
+<p><strong>Demanda de energía.</strong> Los operadores de los sistemas eléctricos necesitan saber cuánta electricidad se consumirá cada hora del día siguiente para decidir qué centrales encender. La demanda tiene estacionalidad diaria, semanal y anual, depende de la temperatura y se altera en días festivos. Es un ejemplo claro de por qué los modelos con variables externas y efectos de calendario (como el que se usa en el caso práctico) resultan tan útiles.</p>
+
+<p><strong>Comercio y cadenas de suministro.</strong> Una cadena de tiendas puede manejar decenas de miles de combinaciones de producto y sucursal, y para cada una necesita un pronóstico de ventas que alimente el reabastecimiento. A esa escala no es posible aplicar Box-Jenkins a mano, por lo que se usan versiones automatizadas (como <code>auto.arima</code> en R o sus equivalentes en Python) o métodos de suavizamiento exponencial. Los conceptos de este trabajo, sin embargo, siguen siendo los mismos: tendencia, estacionalidad, evaluación fuera de la muestra y comparación con métodos ingenuos.</p>
+
+<p>En los últimos años también se ha extendido el uso de métodos de aprendizaje automático, como los árboles con potenciación de gradiente o las redes neuronales recurrentes, y más recientemente de modelos fundacionales preentrenados para series de tiempo. Las competencias internacionales de pronóstico (las M-competitions organizadas por Spyros Makridakis) han mostrado que estos métodos pueden ser muy competitivos cuando hay muchas series relacionadas, pero también que los modelos estadísticos clásicos, bien aplicados, siguen siendo difíciles de superar en series individuales y sirven como referencia obligada.</p>
+</section>
+
+<!-- ======================= CASO PRÁCTICO ======================= -->
+<section class="nueva-pagina">
+<h2 id="s9">9. Caso práctico en Python: ventas de licorerías en Estados Unidos</h2>
+
+<p>En esta sección aplico los conceptos anteriores a una serie real. El análisis completo se realizó en un cuaderno de Jupyter (<code>caso_series_de_tiempo.ipynb</code>) con Python 3.10 y las librerías <code>pandas</code>, <code>numpy</code>, <code>matplotlib</code>, <code>scipy</code> y <code>statsmodels</code> 0.15. Cada bloque de código se presenta como una captura de su ejecución, seguido de las gráficas que produce y de la interpretación de los resultados.</p>
+
+<h3 id="s9-1">9.1 Descripción de los datos</h3>
+
+<p>La serie utilizada es <em>Retail Sales: Beer, Wine, and Liquor Stores</em> (código MRTSSM4453USN), que publica mensualmente la Oficina del Censo de Estados Unidos como parte de su encuesta de comercio minorista (<em>Monthly Retail Trade Survey</em>) y que se descargó desde FRED. Mide las ventas de los establecimientos cuyo giro principal es la venta de bebidas alcohólicas para consumir fuera del local, en millones de dólares corrientes y <strong>sin ajuste estacional</strong>. Usar la versión sin ajustar es deliberado: el objetivo es modelar la estacionalidad, no recibirla ya eliminada.</p>
+
+<p>La primera celda carga las librerías y define una paleta de colores consistente para todas las gráficas. La segunda lee el archivo CSV, renombra las columnas y convierte la fecha en el índice de la serie con frecuencia mensual (<code>MS</code>, inicio de mes).</p>
+
+<figure class="captura"><img src="../capturas/celda01.png" alt="Celda 1"><figcaption><b>Captura 1.</b> Importación de librerías y configuración de las gráficas.</figcaption></figure>
+<figure class="captura"><img src="../capturas/celda02.png" alt="Celda 2"><figcaption><b>Captura 2.</b> Carga de la serie y estadísticas descriptivas.</figcaption></figure>
+
+<p>La serie tiene 417 observaciones mensuales, desde enero de 1992 hasta septiembre de 2026, sin valores faltantes. Las ventas pasaron de alrededor de 1,400 millones de dólares mensuales al inicio del periodo a un máximo de 7,848 millones en diciembre de 2022. La Figura 6 permite ver de un vistazo los rasgos principales.</p>
+
+<figure class="captura"><img src="../capturas/celda03.png" alt="Celda 3"><figcaption><b>Captura 3.</b> Código para graficar la serie original.</figcaption></figure>
+<figure>
+  <img src="../figuras/fig01_serie.png" alt="Serie original">
+  <figcaption><b>Figura 6.</b> Ventas mensuales en tiendas de cerveza, vino y licor en EE. UU., 1992-2026. Fuente: U.S. Census Bureau vía FRED. Elaboración propia.</figcaption>
+</figure>
+
+<p>Se distinguen al menos cuatro cosas. La primera es una tendencia creciente muy persistente, que en parte refleja la inflación (las cifras están en dólares corrientes) y en parte el crecimiento real del consumo. La segunda, una estacionalidad muy marcada con un pico en diciembre cada año. La tercera es que la amplitud de esa estacionalidad crece con el nivel de la serie, lo que apunta a un comportamiento multiplicativo y justifica trabajar con logaritmos. Y la cuarta es el salto de 2020: con el cierre de bares y restaurantes durante la pandemia, el consumo se trasladó al hogar y las ventas de las licorerías subieron de forma abrupta, para luego estabilizarse en un nivel más alto. Un detalle que no se aprecia tan bien en la gráfica, pero que será importante más adelante, es que a partir de 2024 las ventas dejan de crecer e incluso retroceden ligeramente.</p>
+
+<h3 id="s9-2">9.2 Análisis exploratorio: estacionalidad y descomposición</h3>
+
+<p>Para cuantificar la estacionalidad calculé el promedio de ventas de cada mes del año y lo expresé como un índice respecto al promedio general (100 = mes promedio). También grafiqué el perfil mensual de cuatro años distintos para ver si el patrón se mantiene en el tiempo.</p>
+
+<figure class="captura"><img src="../capturas/celda04.png" alt="Celda 4"><figcaption><b>Captura 4.</b> Índice estacional por mes y perfil estacional por año.</figcaption></figure>
+<figure>
+  <img src="../figuras/fig02_estacional.png" alt="Perfil estacional">
+  <figcaption><b>Figura 7.</b> Perfil estacional de las ventas en los años 2000, 2010, 2019 y 2024. Elaboración propia.</figcaption>
+</figure>
+
+<p>Diciembre tiene un índice de 134.4, es decir, vende en promedio 34% más que un mes típico, mientras que enero y febrero, con índices de 83.9 y 84.1, son los meses más débiles. Hay un segundo pico, más moderado, en los meses de verano (julio, 105.7), y marzo suele ser más alto que febrero. La Figura 7 muestra que la forma del perfil es prácticamente la misma en los cuatro años; lo que cambia es el nivel. También se observa un patrón en “zigzag” en algunos meses que no se repite exactamente igual cada año, y que más adelante resultará estar relacionado con el número de viernes y sábados de cada mes.</p>
+
+<p>A continuación apliqué una descomposición STL robusta sobre el logaritmo de la serie, con periodo 12.</p>
+
+<figure class="captura"><img src="../capturas/celda05.png" alt="Celda 5"><figcaption><b>Captura 5.</b> Descomposición STL y medidas de fuerza de tendencia y estacionalidad.</figcaption></figure>
+<figure>
+  <img src="../figuras/fig03_stl.png" alt="Descomposición STL">
+  <figcaption><b>Figura 8.</b> Descomposición STL del logaritmo de las ventas. Elaboración propia.</figcaption>
+</figure>
+
+<p>La tendencia estimada crece de forma casi continua, con un escalón visible en 2020 y un aplanamiento al final. El componente estacional es estable, aunque su forma se modifica lentamente (STL lo permite, a diferencia de la descomposición clásica). En el residuo destacan los meses de la pandemia. Las medidas de fuerza confirman lo que se ve: 0.998 para la tendencia y 0.979 para la estacionalidad, ambos valores muy cercanos a uno. Cualquier modelo razonable para esta serie tendrá que incluir ambos componentes.</p>
+
+<h3 id="s9-3">9.3 Partición de la muestra y estacionariedad</h3>
+
+<p>Antes de cualquier modelación separé los datos. El periodo de <strong>entrenamiento</strong> va de enero de 1992 a diciembre de 2023 (384 meses) y el de <strong>prueba</strong> de enero de 2024 a septiembre de 2026 (33 meses). Todo lo que sigue, hasta la evaluación final, se hace únicamente con los datos de entrenamiento.</p>
+
+<figure class="captura"><img src="../capturas/celda06.png" alt="Celda 6"><figcaption><b>Captura 6.</b> División entre entrenamiento y prueba.</figcaption></figure>
+
+<p>Para decidir cuántas diferencias aplicar, corrí las pruebas ADF y KPSS sobre el logaritmo de la serie y sobre tres transformaciones: la primera diferencia (\(\Delta\)), la diferencia estacional (\(\Delta_{12}\)) y la combinación de ambas (\(\Delta\Delta_{12}\)).</p>
+
+<figure class="captura"><img src="../capturas/celda07.png" alt="Celda 7"><figcaption><b>Captura 7.</b> Pruebas ADF y KPSS para distintas transformaciones de la serie.</figcaption></figure>
+
+<table>
+  <caption><b>Tabla 7.</b> Resultados de las pruebas de estacionariedad (datos de entrenamiento)</caption>
+  <thead><tr><th>Serie</th><th>ADF (p)</th><th>KPSS (p)</th><th>Conclusión</th></tr></thead>
+  <tbody>
+    <tr><td>\(\log y_t\)</td><td>0.966</td><td>&lt; 0.01</td><td>No estacionaria (ambas pruebas coinciden)</td></tr>
+    <tr><td>\(\Delta \log y_t\)</td><td>&lt; 0.001</td><td>&gt; 0.10</td><td>Estacionaria en media, pero conserva la estacionalidad</td></tr>
+    <tr><td>\(\Delta_{12} \log y_t\)</td><td>0.041</td><td>&gt; 0.10</td><td>Evidencia débil; ADF apenas rechaza al 5%</td></tr>
+    <tr><td>\(\Delta\Delta_{12} \log y_t\)</td><td>&lt; 0.001</td><td>&gt; 0.10</td><td>Estacionaria (evidencia clara)</td></tr>
+  </tbody>
+</table>
+
+<p>El logaritmo de la serie no es estacionario: ADF no rechaza la raíz unitaria (\(p = 0.97\)) y KPSS rechaza la estacionariedad. La primera diferencia pasa ambas pruebas, pero como la estacionalidad es tan fuerte y estable, también hace falta una diferencia estacional; la diferencia estacional sola deja un resultado ambiguo (ADF con \(p = 0.04\)). La combinación \(\Delta\Delta_{12}\) es claramente estacionaria. Por lo tanto, se fija \(d = 1\) y \(D = 1\). La Figura 9 muestra la serie transformada, que ya oscila alrededor de cero sin tendencia visible.</p>
+
+<figure class="captura"><img src="../capturas/celda08.png" alt="Celda 8"><figcaption><b>Captura 8.</b> Gráfica de la serie con diferencia regular y estacional.</figcaption></figure>
+<figure>
+  <img src="../figuras/fig04_diferenciada.png" alt="Serie diferenciada">
+  <figcaption><b>Figura 9.</b> Logaritmo de las ventas con diferencia regular y estacional. Elaboración propia.</figcaption>
+</figure>
+
+<h3 id="s9-4">9.4 Identificación: FAC y FACP</h3>
+
+<figure class="captura"><img src="../capturas/celda09.png" alt="Celda 9"><figcaption><b>Captura 9.</b> Cálculo y gráfica de la FAC y la FACP.</figcaption></figure>
+<figure>
+  <img src="../figuras/fig05_fac_facp.png" alt="FAC y FACP">
+  <figcaption><b>Figura 10.</b> FAC y FACP del logaritmo de las ventas (arriba) y de la serie diferenciada (abajo). Elaboración propia.</figcaption>
+</figure>
+
+<p>Los correlogramas de la parte superior son de libro de texto para una serie no estacionaria: la FAC del logaritmo decae lentísimo, con valores todavía cercanos a 0.6 después de cuatro años, y presenta picos en los rezagos 12, 24 y 36. Una vez diferenciada la serie, el panorama cambia. La autocorrelación más importante es la del rezago 1 (\(r_1 = -0.53\)), muy por fuera de la banda de \(\pm 0.10\), lo que sugiere un término MA(1) regular. En los rezagos estacionales aparecen valores negativos (\(r_{12} = -0.09\), \(r_{24} = -0.26\)), compatibles con un MA(1) estacional; además, el valor en el rezago 13 (\(r_{13} = -0.22\)) es la interacción típica entre ambas partes, la que se esperaría ver en un modelo de aerolínea.</p>
+
+<p>Hay sin embargo algo que no encaja del todo: aparecen autocorrelaciones significativas en rezagos sin una interpretación obvia, como el 3, el 9 o el 11, con un patrón que se repite en el correlograma. La FACP, por su parte, muestra dos rezagos iniciales importantes, lo que también sería consistente con un AR(2). Ante esta ambigüedad, en lugar de elegir un único modelo “a ojo”, hice una búsqueda sistemática.</p>
+
+<h3 id="s9-5">9.5 Estimación: búsqueda en rejilla y primer candidato</h3>
+
+<p>Estimé los 36 modelos SARIMA\((p,1,q)(P,1,Q)_{12}\) con \(p, q \in \{0,1,2\}\) y \(P, Q \in \{0,1\}\), y los ordené por AIC.</p>
+
+<figure class="captura"><img src="../capturas/celda10.png" alt="Celda 10"><figcaption><b>Captura 10.</b> Búsqueda en rejilla de 36 modelos SARIMA.</figcaption></figure>
+
+<p>El modelo con menor AIC fue el SARIMA(2,1,0)(1,1,1)\(_{12}\), con un AIC de −1660.0. Siguiendo la metodología, el siguiente paso es estimarlo y revisar sus residuos antes de darlo por bueno.</p>
+
+<figure class="captura"><img src="../capturas/celda11.png" alt="Celda 11"><figcaption><b>Captura 11.</b> Diagnóstico del primer candidato.</figcaption></figure>
+
+<p>Aquí apareció el primer problema. La prueba de Ljung-Box rechaza con claridad la hipótesis de ruido blanco en los rezagos 12 (\(p = 0.005\)) y 24 (\(p < 0.001\)). Es decir, aunque sea el mejor de la rejilla según el AIC, el modelo deja autocorrelación sin explicar. Además, los residuos más grandes corresponden a marzo y mayo de 2020, los meses del choque de la pandemia. Era momento de aplicar la parte iterativa de Box-Jenkins y regresar a la identificación.</p>
+
+<h3 id="s9-6">9.6 Regreso a la identificación: intervenciones y efectos de calendario</h3>
+
+<p>Al pensar en las fuentes de esa autocorrelación sobrante, encontré dos candidatas. La primera es la pandemia: un choque de esa magnitud, tratado como si fuera ruido normal, distorsiona la estimación de los parámetros. Lo modelé con dos variables de <strong>intervención</strong>: un <em>pulso</em> que vale 1 solo en marzo de 2020 (las compras de pánico al inicio del confinamiento) y un <em>escalón</em> que vale 1 desde marzo de 2020 en adelante (el cambio permanente de nivel).</p>
+
+<p>La segunda fuente es menos evidente y tiene que ver con el calendario. Las licorerías venden mucho más en viernes y sábado que en el resto de la semana, y no todos los meses tienen el mismo número de viernes y sábados: un mes de 31 días que empieza en viernes tiene cinco viernes y cinco sábados, mientras que el mismo mes en otro año puede tener solo cuatro de cada uno. Este <strong>efecto de días hábiles</strong> (<em>trading day effect</em>) cambia de un año a otro sin un periodo fijo, de modo que ni la diferencia estacional ni los términos ARMA pueden absorberlo, y aparece como autocorrelación en rezagos “raros”. La forma estándar de tratarlo, que es la que usa la Oficina del Censo en sus propios ajustes, es incluir como regresores el número de cada día de la semana en el mes (en contraste con el domingo) y la duración del mes.</p>
+
+<figure class="captura"><img src="../capturas/celda12.png" alt="Celda 12"><figcaption><b>Captura 12.</b> Construcción de las variables de intervención y de calendario.</figcaption></figure>
+
+<p>Con estos regresores volví a comparar varios candidatos, revisando ahora tanto los criterios de información como la prueba de Ljung-Box.</p>
+
+<figure class="captura"><img src="../capturas/celda13.png" alt="Celda 13"><figcaption><b>Captura 13.</b> Comparación de candidatos con regresores externos.</figcaption></figure>
+
+<table>
+  <caption><b>Tabla 8.</b> Candidatos con variables de intervención y calendario (ordenados por BIC)</caption>
+  <thead><tr><th>Modelo SARIMAX</th><th>Parámetros ARMA</th><th>AIC</th><th>BIC</th><th>Ljung-Box p (12)</th><th>Ljung-Box p (24)</th></tr></thead>
+  <tbody>
+    <tr class="resaltado"><td>(0,1,1)(0,1,1)\(_{12}\)</td><td>2</td><td>−1921.5</td><td>−1874.5</td><td>0.629</td><td>0.407</td></tr>
+    <tr><td>(2,1,0)(0,1,1)\(_{12}\)</td><td>3</td><td>−1916.6</td><td>−1865.7</td><td>0.379</td><td>0.157</td></tr>
+    <tr><td>(1,1,1)(0,1,1)\(_{12}\)</td><td>3</td><td>−1916.5</td><td>−1865.6</td><td>0.580</td><td>0.183</td></tr>
+    <tr><td>(0,1,1)(1,1,1)\(_{12}\)</td><td>3</td><td>−1911.7</td><td>−1860.8</td><td>0.419</td><td>0.144</td></tr>
+    <tr><td>(1,1,1)(1,1,1)\(_{12}\)</td><td>4</td><td>−1904.6</td><td>−1849.8</td><td>0.560</td><td>0.034</td></tr>
+    <tr><td>(2,1,0)(1,1,1)\(_{12}\)</td><td>4</td><td>−1903.8</td><td>−1849.0</td><td>0.389</td><td>0.026</td></tr>
+  </tbody>
+</table>
+
+<p>El cambio es notable. Todos los modelos mejoran su AIC en más de 240 puntos respecto al primer candidato, una diferencia enorme. Y, curiosamente, una vez que se controla por el calendario y la pandemia, el mejor modelo según los dos criterios es el más sencillo de todos: el modelo de aerolínea, SARIMA(0,1,1)(0,1,1)\(_{12}\), que además es el que pasa la prueba de Ljung-Box con mayor holgura. Los términos AR(2) que el primer análisis parecía pedir eran, en realidad, una forma torpe de imitar el efecto de los días de la semana. Es un buen ejemplo de por qué la metodología insiste en el diagnóstico y en volver atrás cuando algo no cuadra.</p>
+
+<h3 id="s9-7">9.7 Modelo final estimado</h3>
+
+<figure class="captura"><img src="../capturas/celda14.png" alt="Celda 14"><figcaption><b>Captura 14.</b> Estimación del modelo SARIMAX(0,1,1)(0,1,1)\(_{12}\) con regresores.</figcaption></figure>
+
+<p>El modelo estimado puede escribirse como</p>
+
+$$(1-B)(1-B^{12})\left(\log y_t - \boldsymbol{\beta}'\mathbf{x}_t\right) = (1 - 0.483\,B)(1 - 0.641\,B^{12})\,\varepsilon_t, \qquad \hat{\sigma}^2_\varepsilon = 0.0003,$$
+
+<p>donde \(\mathbf{x}_t\) contiene las variables de intervención y de calendario. Ambos coeficientes de medias móviles son muy significativos y cumplen la condición de invertibilidad (\(|\theta| < 1\)). La Tabla 9 resume la interpretación de los regresores; como la variable dependiente está en logaritmos, cada coeficiente se puede leer aproximadamente como un cambio porcentual.</p>
+
+<table>
+  <caption><b>Tabla 9.</b> Interpretación de los coeficientes de los regresores</caption>
+  <thead><tr><th>Regresor</th><th>Coeficiente</th><th>Valor p</th><th>Interpretación</th></tr></thead>
+  <tbody>
+    <tr><td>Escalón desde mar-2020</td><td>0.1085</td><td>&lt; 0.001</td><td>Aumento permanente de nivel de ≈ 11.5% tras la pandemia</td></tr>
+    <tr><td>Pulso mar-2020</td><td>0.0391</td><td>0.001</td><td>≈ 4% adicional en marzo de 2020 (compras de pánico)</td></tr>
+    <tr><td>Viernes (vs. domingo)</td><td>0.0141</td><td>&lt; 0.001</td><td>Un viernes extra en el mes eleva las ventas ≈ 1.4%</td></tr>
+    <tr><td>Sábado (vs. domingo)</td><td>0.0114</td><td>&lt; 0.001</td><td>Un sábado extra eleva las ventas ≈ 1.1%</td></tr>
+    <tr><td>Lunes (vs. domingo)</td><td>−0.0046</td><td>0.011</td><td>Un lunes en lugar de domingo reduce levemente las ventas</td></tr>
+    <tr><td>Días del mes</td><td>0.0336</td><td>&lt; 0.001</td><td>Cada día adicional suma ≈ 3.4% (relevante en febrero)</td></tr>
+  </tbody>
+</table>
+
+<p>Los resultados tienen sentido económico: los fines de semana concentran las compras, de martes a jueves no hay diferencia significativa con el domingo, y la pandemia dejó un nivel de ventas persistentemente más alto, no solo un pico pasajero.</p>
+
+<h3 id="s9-8">9.8 Diagnóstico de residuos</h3>
+
+<figure class="captura"><img src="../capturas/celda15.png" alt="Celda 15"><figcaption><b>Captura 15.</b> Pruebas de Ljung-Box y Jarque-Bera sobre los residuos del modelo final.</figcaption></figure>
+<figure>
+  <img src="../figuras/fig06_residuos.png" alt="Diagnóstico de residuos">
+  <figcaption><b>Figura 11.</b> Diagnóstico gráfico de los residuos del modelo final. Elaboración propia.</figcaption>
+</figure>
+
+<p>Esta vez el diagnóstico es satisfactorio. La prueba de Ljung-Box no rechaza la hipótesis de ruido blanco en ninguno de los rezagos evaluados (valores \(p\) entre 0.41 y 0.63), y la FAC de los residuos no muestra barras relevantes fuera de las bandas. La media de los residuos es prácticamente cero y su desviación estándar (0.0177 en logaritmos) equivale a un error típico de alrededor de 1.8% en un pronóstico a un paso. La prueba de Jarque-Bera tampoco rechaza la normalidad al 5% (\(p = 0.077\)); la curtosis es apenas superior a la de una normal y la gráfica Q-Q solo muestra pequeñas desviaciones en las colas. Para comparar: en el primer candidato, sin intervenciones, el residuo de marzo de 2020 era de casi 12%, y ahora el mayor residuo de toda la muestra es de 6%. El modelo puede considerarse adecuado.</p>
+
+<h3 id="s9-9">9.9 Pronósticos dentro de la muestra: estático contra dinámico</h3>
+
+<p>Para ilustrar la diferencia entre ambos tipos de pronóstico generé, con el modelo ya estimado, pronósticos para el periodo 2015-2023. El estático usa en cada mes el dato real del mes anterior; el dinámico usa datos reales solo hasta diciembre de 2018, y desde enero de 2019 se alimenta de sus propios pronósticos durante cinco años.</p>
+
+<figure class="captura"><img src="../capturas/celda16.png" alt="Celda 16"><figcaption><b>Captura 16.</b> Pronósticos estático y dinámico dentro de la muestra.</figcaption></figure>
+<figure>
+  <img src="../figuras/fig07_estatico_dinamico.png" alt="Estático vs dinámico">
+  <figcaption><b>Figura 12.</b> Pronósticos estático y dinámico dentro de la muestra (el dinámico arranca en enero de 2019). Elaboración propia.</figcaption>
+</figure>
+
+<p>El pronóstico estático sigue a la serie observada casi a la perfección, con un MAPE de 1.56% entre 2019 y 2023. El dinámico también lo hace razonablemente bien (MAPE de 2.41%), sobre todo porque las variables de intervención le indican el cambio de nivel de 2020; pero a partir de 2023 se separa de los datos y sobreestima las ventas, porque sigue proyectando la tendencia de crecimiento que ya no se estaba cumpliendo. El RMSE del pronóstico dinámico (196.6) es 58% mayor que el del estático (124.1), lo cual es exactamente la acumulación de errores que se describió en la sección 4.</p>
+
+<h3 id="s9-10">9.10 Pronósticos fuera de la muestra</h3>
+
+<p>Esta es la prueba de fuego del modelo. Con los parámetros estimados hasta diciembre de 2023, generé cuatro pronósticos para los 33 meses de prueba:</p>
+
+<ul>
+  <li><strong>SARIMA dinámico:</strong> pronóstico a 1-33 meses desde diciembre de 2023, sin ver ningún dato de la prueba. Corresponde a lo que alguien habría planeado a fines de 2023.</li>
+  <li><strong>SARIMA estático:</strong> los mismos parámetros, pero actualizando cada mes con el dato real anterior (pronósticos a un paso).</li>
+  <li><strong>Holt-Winters amortiguado:</strong> suavizamiento exponencial con tendencia amortiguada y estacionalidad aditiva sobre el logaritmo, como alternativa clásica.</li>
+  <li><strong>Ingenuo estacional:</strong> cada mes de la prueba se pronostica con el mismo mes de 2023.</li>
+</ul>
+
+<figure class="captura"><img src="../capturas/celda17.png" alt="Celda 17"><figcaption><b>Captura 17.</b> Generación de los pronósticos fuera de la muestra.</figcaption></figure>
+<figure>
+  <img src="../figuras/fig08_fuera_muestra.png" alt="Pronóstico fuera de muestra">
+  <figcaption><b>Figura 13.</b> Pronósticos fuera de la muestra para enero de 2024 a septiembre de 2026. Elaboración propia.</figcaption>
+</figure>
+
+<figure class="captura"><img src="../capturas/celda18.png" alt="Celda 18"><figcaption><b>Captura 18.</b> Medidas de error fuera de la muestra para los cuatro métodos.</figcaption></figure>
+
+<table>
+  <caption><b>Tabla 10.</b> Evaluación fuera de la muestra (MAE y RMSE en millones de USD)</caption>
+  <thead>
+    <tr><th rowspan="2">Método</th><th colspan="3">Horizonte 12 meses (2024)</th><th colspan="3">Horizonte completo (33 meses)</th></tr>
+    <tr><th>RMSE</th><th>MAPE</th><th>MASE</th><th>RMSE</th><th>MAPE</th><th>MASE</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>SARIMA dinámico</td><td>240.6</td><td>4.07%</td><td>1.57</td><td>460.7</td><td>7.69%</td><td>2.88</td></tr>
+    <tr class="resaltado"><td>SARIMA estático</td><td>94.5</td><td>1.17%</td><td>0.44</td><td>83.3</td><td>1.10%</td><td>0.40</td></tr>
+    <tr><td>Holt-Winters amortiguado</td><td>289.2</td><td>4.19%</td><td>1.66</td><td>520.1</td><td>8.32%</td><td>3.14</td></tr>
+    <tr><td>Ingenuo estacional</td><td>200.5</td><td>2.74%</td><td>1.05</td><td>273.3</td><td>4.21%</td><td>1.57</td></tr>
+  </tbody>
+</table>
+
+<p>Los resultados merecen una lectura cuidadosa, porque no son los que uno esperaría a primera vista. El <strong>pronóstico estático</strong> del SARIMA es, por mucho, el más preciso: un MAPE de 1.1% en todo el periodo de prueba y un MASE de 0.40, es decir, su error es menos de la mitad del que comete el método ingenuo dentro de la muestra. Esto confirma que el modelo describe muy bien la dinámica de corto plazo de la serie, incluida la estacionalidad y los efectos de calendario.</p>
+
+<p>El <strong>pronóstico dinámico</strong>, en cambio, pierde contra el método ingenuo estacional, tanto a 12 meses (4.1% contra 2.7% de MAPE) como en el horizonte completo (7.7% contra 4.2%). La razón se ve en la Figura 13: el modelo proyecta que las ventas seguirían creciendo al ritmo de las últimas tres décadas, pero en 2024 y 2025 las ventas reales se estancaron y bajaron ligeramente. El error medio del pronóstico dinámico es de −431 millones de dólares, un sesgo sistemático hacia arriba. Holt-Winters comete el mismo error, porque también extrapola la tendencia. El método ingenuo gana precisamente porque no supone ningún crecimiento, y en este periodo eso resultó ser lo más cercano a la realidad.</p>
+
+<p>Por último, el intervalo de confianza de 95% del pronóstico dinámico contuvo el valor real en el 87.9% de los meses. Es una cobertura algo menor a la nominal, consistente con el sesgo mencionado, aunque no dramática: la amplitud creciente de los intervalos alcanzó a cubrir buena parte del cambio de tendencia.</p>
+
+<div class="nota">
+  <b>¿Significa esto que el modelo es malo?</b> No necesariamente. Significa que ningún modelo univariado puede anticipar un cambio estructural que no tiene antecedentes en los datos con los que se estimó. El estancamiento de las ventas de alcohol en Estados Unidos a partir de 2024 se ha relacionado con cambios en los hábitos de consumo, sobre todo entre los jóvenes, y con el fin del impulso inflacionario de los años previos; ninguno de esos factores está en la serie histórica. Lo valioso del ejercicio es que la evaluación fuera de la muestra lo detecta, mientras que el diagnóstico dentro de la muestra, por sí solo, habría sugerido que el modelo era excelente.
+</div>
+
+<h3 id="s9-11">9.11 Validación con origen móvil</h3>
+
+<p>Como una sola partición puede ser engañosa, repetí la evaluación con nueve orígenes distintos, de diciembre de 2015 a diciembre de 2023. En cada uno se re-estima el modelo con los datos disponibles hasta ese momento y se pronostican dinámicamente los 12 meses siguientes, comparando contra el método ingenuo estacional.</p>
+
+<figure class="captura"><img src="../capturas/celda19.png" alt="Celda 19"><figcaption><b>Captura 19.</b> Validación cruzada con origen móvil a 12 meses.</figcaption></figure>
+
+<table>
+  <caption><b>Tabla 11.</b> MAPE a 12 meses por origen de pronóstico</caption>
+  <thead><tr><th>Origen</th><th>2015</th><th>2016</th><th>2017</th><th>2018</th><th>2019</th><th>2020</th><th>2021</th><th>2022</th><th>2023</th><th>Promedio</th></tr></thead>
+  <tbody>
+    <tr><td>SARIMAX</td><td>1.75</td><td>1.10</td><td>1.86</td><td>0.69</td><td>10.36</td><td>3.08</td><td>1.61</td><td>2.38</td><td>4.07</td><td><b>2.99</b></td></tr>
+    <tr><td>Ingenuo estacional</td><td>4.61</td><td>2.80</td><td>5.16</td><td>3.82</td><td>14.38</td><td>6.82</td><td>1.95</td><td>1.50</td><td>2.74</td><td>4.86</td></tr>
+  </tbody>
+</table>
+
+<p>Esta tabla pone los resultados anteriores en perspectiva. En siete de los nueve orígenes el modelo SARIMAX supera al método ingenuo, a veces por un margen amplio (0.7% contra 3.8% en 2018), y en promedio su MAPE es de 3.0% contra 4.9%. El año en que ambos fallan de manera notable es el pronosticado desde diciembre de 2019, porque nadie podía anticipar la pandemia con los datos de 2019. Los dos últimos orígenes, 2022 y 2023, son los únicos donde el método ingenuo gana, y coinciden con el periodo en que la tendencia de largo plazo dejó de cumplirse. La conclusión es que el modelo es sólido en condiciones normales, pero su supuesto de tendencia estable lo hace vulnerable en momentos de cambio estructural.</p>
+
+<h3 id="s9-12">9.12 Pronóstico final</h3>
+
+<p>Finalmente, re-estimé el modelo con toda la información disponible (enero de 1992 a septiembre de 2026), de modo que incorpore el estancamiento reciente, y generé un pronóstico para los siguientes 15 meses.</p>
+
+<figure class="captura"><img src="../capturas/celda20.png" alt="Celda 20"><figcaption><b>Captura 20.</b> Re-estimación con toda la muestra y pronóstico a 15 meses.</figcaption></figure>
+<figure>
+  <img src="../figuras/fig09_pronostico_final.png" alt="Pronóstico final">
+  <figcaption><b>Figura 14.</b> Pronóstico de ventas de octubre de 2026 a diciembre de 2027 con intervalo de confianza de 95%. Elaboración propia.</figcaption>
+</figure>
+
+<table>
+  <caption><b>Tabla 12.</b> Pronóstico de ventas para meses seleccionados (millones de USD)</caption>
+  <thead><tr><th>Mes</th><th>Pronóstico</th><th>Límite inferior (95%)</th><th>Límite superior (95%)</th></tr></thead>
+  <tbody>
+    <tr><td>Octubre 2026</td><td>5,801</td><td>5,606</td><td>6,004</td></tr>
+    <tr><td>Noviembre 2026</td><td>5,803</td><td>5,580</td><td>6,035</td></tr>
+    <tr><td>Diciembre 2026</td><td>7,461</td><td>7,143</td><td>7,794</td></tr>
+    <tr><td>Enero 2027</td><td>4,892</td><td>4,665</td><td>5,130</td></tr>
+    <tr><td>Julio 2027</td><td>6,156</td><td>5,759</td><td>6,580</td></tr>
+    <tr><td>Diciembre 2027</td><td>7,581</td><td>6,943</td><td>8,278</td></tr>
+  </tbody>
+</table>
+
+<p>Con la información más reciente, el modelo ya no proyecta el crecimiento acelerado de antes. Pronostica para diciembre de 2026 ventas de 7,461 millones de dólares, prácticamente iguales a las de diciembre de 2025 (7,328 millones) más un ligero aumento, y un crecimiento anual moderado hacia 2027. Los intervalos se ensanchan con el horizonte: a un mes la amplitud es de unos ±3.5%, y a quince meses llega a cerca de ±9%. Dada la experiencia del periodo de prueba, estos pronósticos deberían tomarse como un escenario base que conviene actualizar mes con mes, que es justo la forma de uso en la que el modelo demostró funcionar mejor.</p>
+</section>
+
+<!-- ======================= CONCLUSIONES ======================= -->
+<section class="nueva-pagina">
+<h1 id="conclusiones">Conclusiones</h1>
+
+<p>El análisis de series de tiempo parte de una idea sencilla: el pasado de una variable contiene información sobre su futuro. A lo largo de este trabajo traté de mostrar que aprovechar esa información de manera correcta requiere bastante más que ajustar un modelo y mirar su gráfica. Hay que entender qué componentes tiene la serie, transformarla hasta volverla estacionaria, identificar su estructura de autocorrelación, estimar y diagnosticar el modelo, y sobre todo evaluarlo de forma honesta.</p>
+
+<p>En el plano conceptual, me parece que las dos distinciones más útiles son las que se refieren a los pronósticos. Separar lo que ocurre dentro y fuera de la muestra evita la trampa más común del modelado, que es confundir un buen ajuste con una buena capacidad de predicción. Distinguir entre pronósticos estáticos y dinámicos aclara qué pregunta responde cada número: si el modelo funciona bien cuando se actualiza cada periodo, o si sirve para planear a varios meses sin información nueva. Son preguntas distintas y, como se vio en el caso, pueden tener respuestas muy distintas.</p>
+
+<p>La metodología de Box-Jenkins demostró su valor precisamente por su carácter iterativo. El primer modelo que propuso la búsqueda automática, un SARIMA(2,1,0)(1,1,1)\(_{12}\), era el mejor según el AIC, pero sus residuos tenían autocorrelación. Si me hubiera quedado con el criterio de información, habría usado un modelo mal especificado. El diagnóstico obligó a pensar en el origen del problema, y la respuesta (la pandemia y, sobre todo, la composición de días de la semana en cada mes) llevó a un modelo mejor y más sencillo: el clásico modelo de aerolínea con regresores de calendario, cuyo AIC mejoró en más de 250 puntos y cuyos residuos sí se comportan como ruido blanco. Fue una de las partes más interesantes del ejercicio, porque mostró que la autocorrelación residual no es solo un requisito técnico que hay que cumplir, sino una pista de que hay algo en los datos que el modelo no está entendiendo.</p>
+
+<p>Los resultados de la evaluación también dejan una lección importante. El modelo final pronostica con mucha precisión a un paso (MAPE de 1.1% fuera de la muestra y un MASE de 0.40), y en la validación con origen móvil supera al método ingenuo en siete de nueve años. Sin embargo, su pronóstico dinámico para 2024-2026 resultó peor que el del método ingenuo estacional, porque proyectó una tendencia de crecimiento que dejó de cumplirse. Ningún modelo univariado puede anticipar un cambio de comportamiento sin antecedentes en sus datos, y por eso es indispensable comparar siempre contra métodos sencillos, usar varios orígenes de evaluación y re-estimar los modelos conforme llega información nueva. Un modelo que parecía excelente con sus residuos y sus criterios de información pudo haber llevado a sobreestimar las ventas en más de 400 millones de dólares mensuales si se hubiera usado sin actualizar.</p>
+
+<p>Finalmente, el uso de Python con <code>statsmodels</code> hizo posible recorrer todo el proceso de forma reproducible: desde la descarga de los datos hasta el pronóstico final, cada resultado puede volverse a generar ejecutando el cuaderno. Como posibles extensiones quedan incluir variables explicativas económicas (ingreso disponible, precios) que ayuden a anticipar cambios de tendencia, modelar el efecto de días festivos móviles, combinar pronósticos de varios modelos o comparar con métodos de aprendizaje automático. Con todo, el trabajo me deja la impresión de que las herramientas clásicas, aplicadas con cuidado y evaluadas con honestidad, siguen siendo una base muy sólida para analizar y pronosticar series de tiempo.</p>
+</section>
+
+<!-- ======================= REFERENCIAS ======================= -->
+<section class="nueva-pagina referencias">
+<h1 id="referencias">Referencias</h1>
+
+<p>Akaike, H. (1974). A new look at the statistical model identification. <em>IEEE Transactions on Automatic Control, 19</em>(6), 716-723. https://doi.org/10.1109/TAC.1974.1100705</p>
+<p>Box, G. E. P., Jenkins, G. M., Reinsel, G. C. y Ljung, G. M. (2015). <em>Time series analysis: Forecasting and control</em> (5.ª ed.). Wiley.</p>
+<p>Brockwell, P. J. y Davis, R. A. (2016). <em>Introduction to time series and forecasting</em> (3.ª ed.). Springer.</p>
+<p>Cleveland, R. B., Cleveland, W. S., McRae, J. E. y Terpenning, I. (1990). STL: A seasonal-trend decomposition procedure based on loess. <em>Journal of Official Statistics, 6</em>(1), 3-73.</p>
+<p>Dickey, D. A. y Fuller, W. A. (1979). Distribution of the estimators for autoregressive time series with a unit root. <em>Journal of the American Statistical Association, 74</em>(366), 427-431.</p>
+<p>Diebold, F. X. y Mariano, R. S. (1995). Comparing predictive accuracy. <em>Journal of Business &amp; Economic Statistics, 13</em>(3), 253-263.</p>
+<p>Granger, C. W. J. y Newbold, P. (1974). Spurious regressions in econometrics. <em>Journal of Econometrics, 2</em>(2), 111-120.</p>
+<p>Gujarati, D. N. y Porter, D. C. (2010). <em>Econometría</em> (5.ª ed.). McGraw-Hill.</p>
+<p>Hamilton, J. D. (1994). <em>Time series analysis</em>. Princeton University Press.</p>
+<p>Hyndman, R. J. y Athanasopoulos, G. (2021). <em>Forecasting: Principles and practice</em> (3.ª ed.). OTexts. https://otexts.com/fpp3/</p>
+<p>Hyndman, R. J. y Koehler, A. B. (2006). Another look at measures of forecast accuracy. <em>International Journal of Forecasting, 22</em>(4), 679-688.</p>
+<p>Kwiatkowski, D., Phillips, P. C. B., Schmidt, P. y Shin, Y. (1992). Testing the null hypothesis of stationarity against the alternative of a unit root. <em>Journal of Econometrics, 54</em>(1-3), 159-178.</p>
+<p>Ljung, G. M. y Box, G. E. P. (1978). On a measure of lack of fit in time series models. <em>Biometrika, 65</em>(2), 297-303.</p>
+<p>Makridakis, S., Spiliotis, E. y Assimakopoulos, V. (2020). The M4 Competition: 100,000 time series and 61 forecasting methods. <em>International Journal of Forecasting, 36</em>(1), 54-74.</p>
+<p>Schwarz, G. (1978). Estimating the dimension of a model. <em>The Annals of Statistics, 6</em>(2), 461-464.</p>
+<p>Seabold, S. y Perktold, J. (2010). Statsmodels: Econometric and statistical modeling with Python. En <em>Proceedings of the 9th Python in Science Conference</em> (pp. 92-96).</p>
+<p>Shumway, R. H. y Stoffer, D. S. (2017). <em>Time series analysis and its applications: With R examples</em> (4.ª ed.). Springer.</p>
+<p>Tashman, L. J. (2000). Out-of-sample tests of forecasting accuracy: An analysis and review. <em>International Journal of Forecasting, 16</em>(4), 437-450.</p>
+<p>U.S. Census Bureau. (2026). <em>Retail sales: Beer, wine, and liquor stores</em> [MRTSSM4453USN]. Recuperado de FRED, Federal Reserve Bank of St. Louis. https://fred.stlouisfed.org/series/MRTSSM4453USN</p>
+<p>Wooldridge, J. M. (2015). <em>Introducción a la econometría: Un enfoque moderno</em> (5.ª ed.). Cengage Learning.</p>
+</section>
